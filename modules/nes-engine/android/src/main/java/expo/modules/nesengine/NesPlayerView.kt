@@ -12,6 +12,7 @@ import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.WindowInsets
 import android.widget.FrameLayout
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.viewevent.EventDispatcher
@@ -106,36 +107,56 @@ class NesPlayerView(context: Context, appContext: AppContext) : ExpoView(context
     inputManager?.unregisterInputDeviceListener(this)
   }
 
+  private fun systemInsetsRect(): Rect {
+    val wi = rootWindowInsets ?: return Rect(paddingLeft, paddingTop, paddingRight, paddingBottom)
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      val ins = wi.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+      Rect(ins.left, ins.top, ins.right, ins.bottom)
+    } else {
+      @Suppress("DEPRECATION")
+      Rect(wi.systemWindowInsetLeft, wi.systemWindowInsetTop, wi.systemWindowInsetRight, wi.systemWindowInsetBottom)
+    }
+  }
+
+  override fun onApplyWindowInsets(insets: WindowInsets): WindowInsets {
+    requestLayout()
+    return super.onApplyWindowInsets(insets)
+  }
+
   override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
     super.onLayout(changed, left, top, right, bottom)
     val w = (right - left).toFloat()
     val h = (bottom - top).toFloat()
     if (w <= 0f || h <= 0f) return
     val density = resources.displayMetrics.density
+    val sys = systemInsetsRect()
     val isLandscape = w > h
     val aspect = min(1.78f, max(0.68f, currentAspectRatio))
 
     if (isLandscape) {
-      val padV = 8f * density
-      val availH = max(140f * density, h - padV * 2f)
+      val topPad = max(sys.top.toFloat(), 8f * density)
+      val botPad = max(sys.bottom.toFloat(), 8f * density)
+      val sidePad = max(sys.left.toFloat(), 16f * density) + max(sys.right.toFloat(), 16f * density)
+      val availH = max(140f * density, h - topPad - botPad)
       val maxSH = max(120f * density, availH - 20f * density)
-      val maxSW = max(160f * density, w - 252f * density)
+      val maxSW = max(160f * density, w - sidePad - 240f * density)
       var sw = min(maxSW, maxSH * aspect)
       var sh = sw / aspect
       if (sh > maxSH) { sh = maxSH; sw = sh * aspect }
       val sx = (w - sw) * 0.5f
-      val sy = (h - sh) * 0.5f
+      val sy = topPad + (availH - sh) * 0.5f
       screenView.lensRect.set(sx - 12f * density, sy - 10f * density, sx + sw + 12f * density, sy + sh + 10f * density)
       screenView.targetRect.set(sx, sy, sx + sw, sy + sh)
       screenView.showLensLip = false
       gamepadView.lensFrame = screenView.lensRect
     } else {
-      val topY = max(paddingTop.toFloat(), 28f * density) + 8f * density
+      val topY = max(sys.top.toFloat(), 24f * density) + 8f * density
       val lensSide = 12f * density
       val innerPad = 12f * density
       val lipH = 28f * density
+      val availH = max(320f * density, h - topY - sys.bottom.toFloat())
       val maxSW = w - (lensSide + innerPad) * 2f
-      val maxSH = h * (if (gamepadView.showsShoulders) 0.33f else 0.35f)
+      val maxSH = availH * (if (gamepadView.showsShoulders) 0.35f else 0.38f)
       var sw = min(maxSW, maxSH * aspect)
       var sh = sw / aspect
       if (sh > maxSH) { sh = maxSH; sw = sh * aspect }

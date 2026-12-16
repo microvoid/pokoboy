@@ -1,15 +1,23 @@
 import { Ionicons } from '@expo/vector-icons';
-import React from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AccessibilityInfo,
+  Animated,
+  Easing,
   Image,
+  type LayoutChangeEvent,
   Modal,
+  PanResponder,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Switch,
   Text,
+  useWindowDimensions,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { GamepadLayoutMode, HapticStrength } from '../../modules/nes-engine';
 import { useI18n, type I18nKey } from '../i18n';
 import { fileExistsNativePath } from '../services/romService';
@@ -61,6 +69,15 @@ const LANGUAGE_OPTIONS: { value: LanguagePreference; labelKey: I18nKey }[] = [
   { value: 'en', labelKey: 'pause.languageEn' },
 ];
 
+const ENTER_SHEET_MS = 270;
+const ENTER_BACKDROP_MS = 210;
+const EXIT_SHEET_MS = 190;
+const EXIT_BACKDROP_MS = 165;
+const REDUCE_ENTER_MS = 160;
+const REDUCE_EXIT_MS = 120;
+const EASE_ENTER = Easing.bezier(0.22, 1, 0.36, 1);
+const EASE_EXIT = Easing.bezier(0.4, 0, 1, 1);
+
 export function QuickPauseSheet({
   visible,
   item,
@@ -76,6 +93,288 @@ export function QuickPauseSheet({
 }: QuickPauseSheetProps) {
   const palette = usePalette();
   const { t } = useI18n();
+  const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
+
+  const [modalVisible, setModalVisible] = useState(false);
+
+  const backdropOpacity = useRef(new Animated.Value(0)).current;
+  const sheetTranslateY = useRef(new Animated.Value(0)).current;
+  const sheetOpacity = useRef(new Animated.Value(1)).current;
+
+  const visibleRef = useRef(visible);
+  const modalVisibleRef = useRef(false);
+  const reduceMotionRef = useRef(false);
+  const sheetHeightRef = useRef(0);
+  const pendingOpenRef = useRef(false);
+  const hasPresentedRef = useRef(false);
+  const windowHeightRef = useRef(windowHeight);
+  windowHeightRef.current = windowHeight;
+  const onResumeRef = useRef(onResume);
+  onResumeRef.current = onResume;
+
+  const animRef = useRef<Animated.CompositeAnimation | null>(null);
+  const fallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearFallbackTimer = useCallback(() => {
+    if (fallbackTimerRef.current) {
+      clearTimeout(fallbackTimerRef.current);
+      fallbackTimerRef.current = null;
+    }
+  }, []);
+
+  const runOpenAnimation = useCallback(
+    (startOffset: number | null) => {
+      animRef.current?.stop();
+      hasPresentedRef.current = true;
+
+      if (reduceMotionRef.current) {
+        if (startOffset !== null) {
+          sheetTranslateY.setValue(0);
+          sheetOpacity.setValue(0);
+        }
+        animRef.current = Animated.parallel([
+          Animated.timing(backdropOpacity, {
+            toValue: 1,
+            duration: REDUCE_ENTER_MS,
+            easing: Easing.out(Easing.quad),
+            useNativeDriver: true,
+          }),
+          Animated.timing(sheetOpacity, {
+            toValue: 1,
+            duration: REDUCE_ENTER_MS,
+            easing: Easing.out(Easing.quad),
+            useNativeDriver: true,
+          }),
+          Animated.timing(sheetTranslateY, {
+            toValue: 0,
+            duration: REDUCE_ENTER_MS,
+            easing: Easing.out(Easing.quad),
+            useNativeDriver: true,
+          }),
+        ]);
+      } else {
+        if (startOffset !== null) {
+          sheetTranslateY.setValue(startOffset);
+          sheetOpacity.setValue(1);
+        }
+        animRef.current = Animated.parallel([
+          Animated.timing(backdropOpacity, {
+            toValue: 1,
+            duration: ENTER_BACKDROP_MS,
+            easing: Easing.out(Easing.quad),
+            useNativeDriver: true,
+          }),
+          Animated.timing(sheetTranslateY, {
+            toValue: 0,
+            duration: ENTER_SHEET_MS,
+            easing: EASE_ENTER,
+            useNativeDriver: true,
+          }),
+          Animated.timing(sheetOpacity, {
+            toValue: 1,
+            duration: 120,
+            easing: Easing.out(Easing.quad),
+            useNativeDriver: true,
+          }),
+        ]);
+      }
+
+      animRef.current.start();
+    },
+    [backdropOpacity, sheetOpacity, sheetTranslateY]
+  );
+
+  // Track OS Reduce Motion / Remove Animations accessibility preference
+  useEffect(() => {
+    let mounted = true;
+    AccessibilityInfo.isReduceMotionEnabled()
+      .then((enabled) => {
+        if (mounted) reduceMotionRef.current = enabled;
+      })
+      .catch(() => {});
+    const sub = AccessibilityInfo.addEventListener('reduceMotionChanged', (enabled) => {
+      reduceMotionRef.current = enabled;
+    });
+    return () => {
+      mounted = false;
+      sub.remove();
+    };
+  }, []);
+
+  // Cleanup any in-flight animation / timer on unmount
+  useEffect(() => {
+    return () => {
+      clearFallbackTimer();
+      animRef.current?.stop();
+    };
+  }, [clearFallbackTimer]);
+
+  // Orchestrate decoupled backdrop fade + sheet slide across open / close / mid-flight interruption
+  useEffect(() => {
+    visibleRef.current = visible;
+    clearFallbackTimer();
+    animRef.current?.stop();
+
+    if (visible) {
+      if (!modalVisibleRef.current) {
+        const offscreenY = Math.max(windowHeightRef.current, 640);
+        backdropOpacity.setValue(0);
+        if (reduceMotionRef.current) {
+          sheetTranslateY.setValue(0);
+          sheetOpacity.setValue(0);
+        } else {
+          sheetTranslateY.setValue(offscreenY);
+          sheetOpacity.setValue(1);
+        }
+        pendingOpenRef.current = true;
+        hasPresentedRef.current = false;
+        modalVisibleRef.current = true;
+        setModalVisible(true);
+
+        // Safety fallback in case native layout callback is delayed
+        fallbackTimerRef.current = setTimeout(() => {
+          fallbackTimerRef.current = null;
+          if (pendingOpenRef.current && visibleRef.current) {
+            pendingOpenRef.current = false;
+            const fallbackH =
+              sheetHeightRef.current > 0
+                ? sheetHeightRef.current
+                : Math.min(windowHeightRef.current * 0.78, 600);
+            runOpenAnimation(fallbackH);
+          }
+        }, 64);
+      } else {
+        // Interrupted mid-close: reverse seamlessly from current values back to open
+        pendingOpenRef.current = false;
+        runOpenAnimation(null);
+      }
+      return;
+    }
+
+    // Closing path
+    pendingOpenRef.current = false;
+    if (!modalVisibleRef.current) return;
+
+    if (!hasPresentedRef.current) {
+      modalVisibleRef.current = false;
+      setModalVisible(false);
+      return;
+    }
+
+    const targetY =
+      sheetHeightRef.current > 0
+        ? sheetHeightRef.current + 24
+        : Math.max(windowHeightRef.current, 640);
+
+    const exitAnim = reduceMotionRef.current
+      ? Animated.parallel([
+          Animated.timing(backdropOpacity, {
+            toValue: 0,
+            duration: REDUCE_EXIT_MS,
+            easing: Easing.in(Easing.quad),
+            useNativeDriver: true,
+          }),
+          Animated.timing(sheetOpacity, {
+            toValue: 0,
+            duration: REDUCE_EXIT_MS,
+            easing: Easing.in(Easing.quad),
+            useNativeDriver: true,
+          }),
+        ])
+      : Animated.parallel([
+          Animated.timing(backdropOpacity, {
+            toValue: 0,
+            duration: EXIT_BACKDROP_MS,
+            easing: Easing.in(Easing.quad),
+            useNativeDriver: true,
+          }),
+          Animated.timing(sheetTranslateY, {
+            toValue: targetY,
+            duration: EXIT_SHEET_MS,
+            easing: EASE_EXIT,
+            useNativeDriver: true,
+          }),
+        ]);
+
+    animRef.current = exitAnim;
+    exitAnim.start(({ finished }) => {
+      if (finished && !visibleRef.current) {
+        hasPresentedRef.current = false;
+        modalVisibleRef.current = false;
+        setModalVisible(false);
+      }
+    });
+  }, [backdropOpacity, clearFallbackTimer, runOpenAnimation, sheetOpacity, sheetTranslateY, visible]);
+
+  const handleSheetLayout = useCallback(
+    (e: LayoutChangeEvent) => {
+      const h = e.nativeEvent.layout.height;
+      if (h > 0) {
+        sheetHeightRef.current = h;
+        if (pendingOpenRef.current && visibleRef.current) {
+          pendingOpenRef.current = false;
+          clearFallbackTimer();
+          runOpenAnimation(h);
+        }
+      }
+    },
+    [clearFallbackTimer, runOpenAnimation]
+  );
+
+  const snapBackToOpen = useCallback(() => {
+    if (!visibleRef.current) return;
+    animRef.current?.stop();
+    animRef.current = Animated.parallel([
+      Animated.timing(sheetTranslateY, {
+        toValue: 0,
+        duration: 180,
+        easing: EASE_ENTER,
+        useNativeDriver: true,
+      }),
+      Animated.timing(backdropOpacity, {
+        toValue: 1,
+        duration: 160,
+        easing: Easing.out(Easing.quad),
+        useNativeDriver: true,
+      }),
+    ]);
+    animRef.current.start();
+  }, [backdropOpacity, sheetTranslateY]);
+
+  const snapBackRef = useRef(snapBackToOpen);
+  snapBackRef.current = snapBackToOpen;
+
+  // Non-greedy swipe-down-to-dismiss on the top handle + header zone (never fights ScrollView)
+  const panResponder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => false,
+      onMoveShouldSetPanResponder: (_, g) =>
+        visibleRef.current && g.dy > 6 && Math.abs(g.dy) > Math.abs(g.dx) * 1.2,
+      onPanResponderGrant: () => {
+        animRef.current?.stop();
+      },
+      onPanResponderMove: (_, g) => {
+        const dy = Math.max(0, g.dy);
+        const h = Math.max(sheetHeightRef.current, 280);
+        sheetTranslateY.setValue(dy);
+        backdropOpacity.setValue(Math.max(0, 1 - dy / h));
+      },
+      onPanResponderRelease: (_, g) => {
+        const dy = Math.max(0, g.dy);
+        const h = Math.max(sheetHeightRef.current, 280);
+        if (dy > Math.min(110, h * 0.25) || g.vy > 0.65) {
+          onResumeRef.current();
+        } else {
+          snapBackRef.current();
+        }
+      },
+      onPanResponderTerminate: () => {
+        snapBackRef.current();
+      },
+    })
+  ).current;
+
   const hasThumb = item.thumbnailPath && fileExistsNativePath(item.thumbnailPath);
   const sysMeta = SYSTEM_META[item.system] ?? SYSTEM_META.nes;
   const isTwoButtonActive =
@@ -86,61 +385,91 @@ export function QuickPauseSheet({
       ? t('pause.subMetaNes', { mapper: item.mapper })
       : t('pause.subMetaGeneric', { system: sysMeta.shortLabel, core: sysMeta.coreName });
 
+  const bottomPadding =
+    Platform.OS === 'ios' ? Math.max(insets.bottom, 26) : Math.max(insets.bottom + 12, 26);
+  const leftPadding = Math.max(20, insets.left + 12);
+  const rightPadding = Math.max(20, insets.right + 12);
+
   return (
     <Modal
-      visible={visible}
+      visible={modalVisible}
       transparent
-      animationType="slide"
+      animationType="none"
+      presentationStyle="overFullScreen"
       statusBarTranslucent
+      navigationBarTranslucent
       supportedOrientations={['portrait', 'landscape', 'landscape-left', 'landscape-right']}
-      onRequestClose={onResume}
+      onRequestClose={() => {
+        if (visibleRef.current) onResumeRef.current();
+      }}
     >
-      <View style={styles.backdrop}>
-        <Pressable style={StyleSheet.absoluteFill} onPress={onResume} />
-        <View
-          style={[
-            styles.sheet,
-            {
-              backgroundColor: palette.bg,
-              borderColor: palette.separator,
-            },
-          ]}
-        >
-          <View style={[styles.handle, { backgroundColor: palette.textMuted }]} />
-          <ScrollView bounces={false} showsVerticalScrollIndicator={false}>
-            {/* Cartridge Header with Live Pixel Thumbnail */}
-            <View style={styles.headerRow}>
-              {hasThumb ? (
-                <Image
-                  source={{ uri: `file://${item.thumbnailPath}?v=${item.lastPlayedAt}` }}
-                  style={styles.thumb}
-                  resizeMode="cover"
-                />
-              ) : (
-                <View style={[styles.thumb, styles.thumbFallback]}>
-                  <Ionicons name="game-controller" size={20} color="#7A8699" />
-                </View>
-              )}
-              <View style={styles.headerMeta}>
-                <Text style={[styles.title, { color: palette.text }]} numberOfLines={1}>
-                  {item.title}
-                </Text>
-                <View style={styles.statusRow}>
-                  <View style={[styles.statusDot, { backgroundColor: palette.success }]} />
-                  <Text style={[styles.subMeta, { color: palette.textSecondary }]}>
-                    {subMetaText}
-                  </Text>
-                </View>
+      {modalVisible ? (
+        <View style={styles.modalRoot} pointerEvents={visible ? 'auto' : 'none'}>
+          <Animated.View
+            pointerEvents="none"
+            style={[StyleSheet.absoluteFill, styles.backdropScrim, { opacity: backdropOpacity }]}
+          />
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={onResume}
+            accessibilityRole="button"
+            accessibilityLabel={t('pause.closeA11y')}
+          />
+          <Animated.View
+            onLayout={handleSheetLayout}
+            style={[
+              styles.sheet,
+              {
+                backgroundColor: palette.bg,
+                borderColor: palette.separator,
+                paddingBottom: bottomPadding,
+                paddingLeft: leftPadding,
+                paddingRight: rightPadding,
+                opacity: sheetOpacity,
+                transform: [{ translateY: sheetTranslateY }],
+              },
+            ]}
+          >
+            {/* Swipe-to-dismiss handle + fixed Cartridge Header */}
+            <View {...panResponder.panHandlers}>
+              <View style={styles.handleHitArea}>
+                <View style={[styles.handle, { backgroundColor: palette.textMuted }]} />
               </View>
-              <Pressable
-                onPress={onResume}
-                hitSlop={10}
-                accessibilityLabel={t('pause.closeA11y')}
-                style={[styles.closeCircle, { backgroundColor: palette.surfaceSecondary }]}
-              >
-                <Ionicons name="close" size={18} color={palette.textSecondary} />
-              </Pressable>
+              <View style={styles.headerRow}>
+                {hasThumb ? (
+                  <Image
+                    source={{ uri: `file://${item.thumbnailPath}?v=${item.lastPlayedAt}` }}
+                    style={styles.thumb}
+                    resizeMode="cover"
+                  />
+                ) : (
+                  <View style={[styles.thumb, styles.thumbFallback]}>
+                    <Ionicons name="game-controller" size={20} color="#7A8699" />
+                  </View>
+                )}
+                <View style={styles.headerMeta}>
+                  <Text style={[styles.title, { color: palette.text }]} numberOfLines={1}>
+                    {item.title}
+                  </Text>
+                  <View style={styles.statusRow}>
+                    <View style={[styles.statusDot, { backgroundColor: palette.success }]} />
+                    <Text style={[styles.subMeta, { color: palette.textSecondary }]}>
+                      {subMetaText}
+                    </Text>
+                  </View>
+                </View>
+                <Pressable
+                  onPress={onResume}
+                  hitSlop={10}
+                  accessibilityLabel={t('pause.closeA11y')}
+                  style={[styles.closeCircle, { backgroundColor: palette.surfaceSecondary }]}
+                >
+                  <Ionicons name="close" size={18} color={palette.textSecondary} />
+                </Pressable>
+              </View>
             </View>
+
+            <ScrollView bounces={false} showsVerticalScrollIndicator={false}>
 
             {/* Primary CTA: Resume */}
             <Pressable
@@ -382,35 +711,43 @@ export function QuickPauseSheet({
                 {t('pause.exitToHistory')}
               </Text>
             </Pressable>
-          </ScrollView>
+            </ScrollView>
+          </Animated.View>
         </View>
-      </View>
+      ) : null}
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: {
+  modalRoot: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.48)',
     justifyContent: 'flex-end',
+  },
+  backdropScrim: {
+    backgroundColor: 'rgba(0,0,0,0.48)',
   },
   sheet: {
     borderTopLeftRadius: 26,
     borderTopRightRadius: 26,
-    paddingHorizontal: 20,
-    paddingTop: 10,
-    paddingBottom: 34,
     maxHeight: '88%',
     borderTopWidth: StyleSheet.hairlineWidth,
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: -6 },
+    shadowOpacity: 0.16,
+    shadowRadius: 18,
+    elevation: 16,
+  },
+  handleHitArea: {
+    paddingTop: 10,
+    paddingBottom: 14,
+    alignItems: 'center',
   },
   handle: {
     width: 40,
     height: 4,
     borderRadius: 2,
     opacity: 0.4,
-    alignSelf: 'center',
-    marginBottom: 14,
   },
   headerRow: {
     flexDirection: 'row',

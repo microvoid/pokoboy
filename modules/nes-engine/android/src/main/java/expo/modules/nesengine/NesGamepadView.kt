@@ -9,6 +9,7 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import android.view.MotionEvent
 import android.view.View
+import android.view.WindowInsets
 import kotlin.math.*
 
 /**
@@ -216,6 +217,23 @@ class NesGamepadView(context: Context) : View(context) {
       .apply()
   }
 
+  private fun systemInsetsRect(): Rect {
+    val wi = rootWindowInsets ?: return Rect(paddingLeft, paddingTop, paddingRight, paddingBottom)
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      val ins = wi.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+      Rect(ins.left, ins.top, ins.right, ins.bottom)
+    } else {
+      @Suppress("DEPRECATION")
+      Rect(wi.systemWindowInsetLeft, wi.systemWindowInsetTop, wi.systemWindowInsetRight, wi.systemWindowInsetBottom)
+    }
+  }
+
+  override fun onApplyWindowInsets(insets: WindowInsets): WindowInsets {
+    recomputeGeometry()
+    invalidate()
+    return super.onApplyWindowInsets(insets)
+  }
+
   override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
     super.onSizeChanged(w, h, oldw, oldh)
     recomputeGeometry()
@@ -228,10 +246,11 @@ class NesGamepadView(context: Context) : View(context) {
     val h = height.toFloat()
     if (w <= 1f || h <= 1f) return
 
-    val padL = max(paddingLeft.toFloat(), dp(14f))
-    val padR = max(paddingRight.toFloat(), dp(14f))
-    val padT = max(paddingTop.toFloat(), dp(12f))
-    val padB = max(paddingBottom.toFloat(), dp(16f))
+    val sys = systemInsetsRect()
+    val padL = max(sys.left.toFloat(), dp(14f))
+    val padR = max(sys.right.toFloat(), dp(14f))
+    val padT = max(sys.top.toFloat(), dp(12f))
+    val padB = max(sys.bottom.toFloat(), dp(16f))
 
     shoulderLRect.setEmpty()
     shoulderRRect.setEmpty()
@@ -773,7 +792,8 @@ class NesGamepadView(context: Context) : View(context) {
 
   private fun drawSpeakerGrille(canvas: Canvas, dark: Boolean) {
     if (isLandscape) return
-    val ox = width - dp(56f); val oy = height - max(paddingBottom.toFloat(), dp(22f)) - dp(40f)
+    val sysB = max(systemInsetsRect().bottom.toFloat(), dp(22f))
+    val ox = width - dp(56f); val oy = height - sysB - dp(40f)
     canvas.save()
     canvas.rotate(-26f, ox, oy)
     fillPaint.color = if (dark) Color.argb(180, 0, 0, 0) else Color.argb(150, 92, 88, 80)

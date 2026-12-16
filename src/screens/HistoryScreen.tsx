@@ -13,7 +13,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useI18n, type I18nKey, type SupportedLocale } from '../i18n';
 import { fileExistsNativePath, importLocalRomFile, removeRomAndStates } from '../services/romService';
 import { renameHistoryItem } from '../storage/historyDb';
@@ -74,6 +74,7 @@ export function HistoryScreen({
 }: HistoryScreenProps) {
   const palette = usePalette();
   const { locale, t } = useI18n();
+  const insets = useSafeAreaInsets();
   const [query, setQuery] = useState('');
   const [selectedSystem, setSelectedSystem] = useState<RetroSystem | 'all'>('all');
   const [importing, setImporting] = useState(false);
@@ -204,11 +205,9 @@ export function HistoryScreen({
     );
   };
 
-  const isIOS = Platform.OS === 'ios';
-
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: palette.bg }]} edges={['top']}>
-      {/* Native Top Bar */}
+      {/* Native Top Bar (Consistent across iOS & Android) */}
       <View style={styles.header}>
         <View style={styles.brandRow}>
           <Image source={POKOBOY_LOGO} style={styles.brandIcon} />
@@ -231,7 +230,7 @@ export function HistoryScreen({
           >
             <Ionicons name="folder-open-outline" size={20} color={palette.text} />
           </Pressable>
-          {isIOS && items.length > 0 && (
+          {items.length > 0 && (
             <Pressable
               onPress={() => onOpenScanner()}
               accessibilityLabel={t('history.scanA11y')}
@@ -364,7 +363,7 @@ export function HistoryScreen({
           keyExtractor={(item) => item.id}
           contentContainerStyle={[
             styles.listContent,
-            !isIOS ? { paddingBottom: 108 } : { paddingBottom: 36 },
+            { paddingBottom: Math.max(insets.bottom, 20) + 20 },
           ]}
           ListHeaderComponent={
             <>
@@ -481,21 +480,6 @@ export function HistoryScreen({
             );
           }}
         />
-      )}
-
-      {/* Android Material 3 Single Extended FAB */}
-      {!isIOS && (
-        <Pressable
-          onPress={() => onOpenScanner()}
-          testID="android-scan-fab"
-          style={({ pressed }) => [
-            styles.androidFab,
-            { backgroundColor: palette.accent, opacity: pressed ? 0.88 : 1 },
-          ]}
-        >
-          <Ionicons name="qr-code-outline" size={20} color="#FFFFFF" />
-          <Text style={styles.androidFabText}>{t('history.scanButton')}</Text>
-        </Pressable>
       )}
     </SafeAreaView>
   );
@@ -752,22 +736,5 @@ const styles = StyleSheet.create({
   secondaryLinkText: {
     fontSize: 14,
     fontWeight: '500',
-  },
-  androidFab: {
-    position: 'absolute',
-    right: 20,
-    bottom: 28,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    height: 56,
-    paddingHorizontal: 20,
-    borderRadius: 16,
-    elevation: 5,
-  },
-  androidFabText: {
-    color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: '600',
   },
 });

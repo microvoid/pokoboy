@@ -22,7 +22,7 @@
 ## Platform Rules
 
 - **iOS**: Large Title header, top-right scan pill (hidden on empty state to keep 1 primary CTA), inset grouped rows, 44×44pt minimum targets, GPU-composited Retina 3× `CALayer` handheld deck responding live to `UITraitUserInterfaceStyle`.
-- **Android**: Top App Bar + single Material 3 Extended FAB (`扫码玩`), 48×48dp minimum targets, native Kotlin `Canvas` sculpted handheld deck mirroring Light/Dark `uiMode`, Predictive Back routed to Quick Pause Sheet during play.
+- **Android**: Unified Top App Bar with the Scan pill matching iOS (no bottom FAB colliding with 3-button navigation bars), 48×48dp minimum targets, `rootWindowInsets` system-bar awareness for both the handheld deck and bottom pause sheet, native Kotlin `Canvas` sculpted handheld deck mirroring Light/Dark `uiMode`, and Predictive Back routed to Quick Pause Sheet during play.
 - **Unified Default Deck & In-Game Layout Switcher**: All 7 consoles default to a single symmetric **4-Button Diamond (`X/Y` satin obsidian + `A/B` crimson) + Machined `L/R` Shoulders** layout for uniform muscle memory; the Pause Sheet (`QuickPauseSheet`) lets players switch live between `4 键`, `自动` (classic per-console), `2 键`, and `6 键`.
 - **First-Launch Starter Experience**: Bundled 12-game open-source/freeware starter pack populates the History list with crisp rendered pixel thumbnails (with hairline border framing for bright backgrounds) so players can tap and play offline immediately; deleting all games reveals a clean restore link.
 - **Bilingual i18n (`zh-CN` / `en`)**: Automatic system-locale detection + instant switcher (`Auto` / `中文` / `EN`) in Quick Pause Sheet, propagating live to both RN UI and native iOS UIKit / Android Canvas gamepad utility pills & edit banners.

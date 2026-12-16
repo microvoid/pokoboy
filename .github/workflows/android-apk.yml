@@ -101,6 +101,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
+          cache: gradle
 
       - name: Install Android NDK 27.1.12297006, CMake & SDK 36
         run: |
