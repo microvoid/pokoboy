@@ -1,0 +1,24 @@
+diff --git a/src/memmap.c b/src/memmap.c
+index e28e7d1..fbde04f 100644
+--- a/src/memmap.c
++++ b/src/memmap.c
+@@ -2037,6 +2037,19 @@ static uint8_t InitROM (void)
+ 		Memory.SRAMSize = 5;
+ 	}
+ 
++	/* Homebrew / PD SNES ROMs frequently leave header ROMSize (0x27) at 0..6
++	 * (32KB/64KB or unpopulated) or SRAMSize uninitialized. Derive from actual
++	 * CalculatedSize just like the BS-X / Sufami Turbo paths above. */
++	if (Memory.CalculatedSize >= 0x8000 && (Memory.ROMSize < 7 || Memory.ROMSize - 7 > 23))
++	{
++		p = 17; /* minimum 128KB (ROMSize=7) for safe shift arithmetic */
++		while ((1 << p) < (int) Memory.CalculatedSize && p < 25)
++			p++;
++		Memory.ROMSize = p - 10;
++	}
++	if (Memory.SRAMSize > 16)
++		Memory.SRAMSize = 0;
++
+ 	if (Memory.SRAMSize > 16 || Memory.ROMSize < 7 || Memory.ROMSize - 7 > 23)
+ 	{
+ 		S9xMessage(S9X_MSG_ERROR, S9X_CATEGORY_ROM,

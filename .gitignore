@@ -36,6 +36,16 @@ yarn-error.*
 # typescript
 *.tsbuildinfo
 
-# generated native folders
+# generated native folders & compiled emulator binaries (built via scripts/build-*.py or CI)
 /ios
 /android
+/build
+/.claude
+/.impeccable/review
+/scripts/test-roms
+/scripts/batch-verify-report.json
+/modules/nes-engine/ios/Frameworks/
+/modules/nes-engine/android/src/main/jniLibs/
+*.apk
+*.aab
+*.ipa

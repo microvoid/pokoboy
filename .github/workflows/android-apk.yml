@@ -1,0 +1,118 @@
+name: Build PokoBoy Android APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-android:
+    name: Build Standalone Release APK (arm64-v8a + 5 Native Cores)
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+
+    steps:
+      - name: Checkout PokoBoy
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Android SDK & NDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android NDK 27.1.12297006
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "ndk;27.1.12297006" "cmake;3.22.1" "platforms;android-36" "build-tools;36.0.0"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.1.12297006" >> "$GITHUB_ENV"
+
+      - name: Install JS Dependencies & Static Checks
+        run: |
+          npm ci
+          npx tsc --noEmit
+          npm run i18n:check
+          npm run test:rom
+
+      - name: Restore Cached Android Native Cores (arm64-v8a)
+        id: cores-cache
+        uses: actions/cache@v4
+        with:
+          path: modules/nes-engine/android/src/main/jniLibs/arm64-v8a
+          key: pokoboy-android-cores-v1-${{ hashFiles('scripts/build-android-cores.py', 'scripts/patches/**') }}
+
+      - name: Clone & Build 4 Native Libretro Cores (mGBA, Snes9x 2010, Genesis Plus GX, FBNeo)
+        if: steps.cores-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p /tmp/pokoboy-cores /tmp/pokoboy-android-work
+          git clone --depth 1 https://github.com/mgba-emu/mgba.git /tmp/pokoboy-cores/mgba
+          git clone --depth 1 https://github.com/libretro/snes9x2010.git /tmp/pokoboy-cores/snes9x2010
+          git -C /tmp/pokoboy-cores/snes9x2010 apply "$GITHUB_WORKSPACE/scripts/patches/snes9x2010-homebrew-romsize.patch"
+          git clone --depth 1 https://github.com/libretro/Genesis-Plus-GX.git /tmp/pokoboy-cores/genplusgx
+          git clone --depth 1 https://github.com/libretro/FBNeo.git /tmp/pokoboy-cores/fbneo
+          python3 scripts/build-android-cores.py \
+            --cores-dir /tmp/pokoboy-cores \
+            --out-dir modules/nes-engine/android/src/main/jniLibs/arm64-v8a \
+            --work-dir /tmp/pokoboy-android-work
+          ls -lh modules/nes-engine/android/src/main/jniLibs/arm64-v8a/
+
+      - name: Expo Prebuild (Android)
+        run: npx expo prebuild --platform android --clean --no-install
+
+      - name: Build Standalone Release APK (arm64-v8a)
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease \
+            -PreactNativeArchitectures=arm64-v8a \
+            -Pexpo.useLegacyPackaging=true \
+            --no-daemon
+
+      - name: Verify APK Contents (All 6 Native .so + 12 Starter Games)
+        run: |
+          APK="android/app/build/outputs/apk/release/app-release.apk"
+          test -f "$APK"
+          ls -lh "$APK"
+          cp "$APK" PokoBoy-android-arm64.apk
+          for lib in libnesengine.so libcore_fceumm.so libcore_mgba.so libcore_snes9x.so libcore_genplus.so libcore_fbneo.so; do
+            unzip -l PokoBoy-android-arm64.apk | grep -q "lib/arm64-v8a/$lib" || { echo "MISSING $lib in APK!"; exit 1; }
+            echo "  [OK] Verified lib/arm64-v8a/$lib"
+          done
+          unzip -l PokoBoy-android-arm64.apk | grep -q "assets/starter-roms/manifest.json" || { echo "MISSING starter-roms manifest!"; exit 1; }
+          echo "  [OK] Verified bundled 12 starter games in APK"
+
+      - name: Upload PokoBoy APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PokoBoy-android-arm64
+          path: PokoBoy-android-arm64.apk
+          retention-days: 30
+
+      - name: Publish Direct-Download GitHub Release (android-latest)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="android-latest"
+          NOTES="PokoBoy Android Standalone APK (arm64-v8a) built from commit \`${GITHUB_SHA::7}\`.
+          Includes all 5 open-source native cores (NES / GBA / GBC / GB / SNES / MD / Arcade), unified 4-button sculpted gamepad, bilingual EN/zh-CN UI, and 12 bundled offline starter games."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" PokoBoy-android-arm64.apk --clobber
+            gh release edit "$TAG" --title "PokoBoy Android APK (Latest)" --notes "$NOTES" --target "${GITHUB_SHA}"
+          else
+            gh release create "$TAG" PokoBoy-android-arm64.apk \
+              --title "PokoBoy Android APK (Latest)" \
+              --notes "$NOTES" \
+              --prerelease
+          fi

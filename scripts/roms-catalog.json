@@ -1,0 +1,92 @@
+[
+  {
+    "id": "twin-dragons",
+    "title": "Twin Dragons",
+    "fileName": "twindragons.nes",
+    "mapper": 2,
+    "genre": "横版跳跃闯关",
+    "url": "https://raw.githubusercontent.com/retrobrews/nes-games/master/twindragons.nes",
+    "license": "Freeware Homebrew (Broke Studio)"
+  },
+  {
+    "id": "nova-the-squirrel",
+    "title": "Nova the Squirrel",
+    "fileName": "novathesquirrel.nes",
+    "mapper": 1,
+    "genre": "马里奥/卡比风平台动作",
+    "url": "https://raw.githubusercontent.com/retrobrews/nes-games/master/novathesquirrel.nes",
+    "license": "Open Source Homebrew (NovaSquirrel)"
+  },
+  {
+    "id": "indivisible-nes",
+    "title": "Indivisible NES",
+    "fileName": "indivisibleonnes.nes",
+    "mapper": 4,
+    "genre": "MMC3 横版动作冒险",
+    "url": "https://raw.githubusercontent.com/retrobrews/nes-games/master/indivisibleonnes.nes",
+    "license": "Freeware Homebrew (Kasumi / Lab Zero)"
+  },
+  {
+    "id": "driar",
+    "title": "Driar",
+    "fileName": "driar.nes",
+    "mapper": 1,
+    "genre": "街机收集闯关",
+    "url": "https://raw.githubusercontent.com/retrobrews/nes-games/master/driar.nes",
+    "license": "Freeware Homebrew (Stefan Adolfsson)"
+  },
+  {
+    "id": "sir-ababol",
+    "title": "Sir Ababol Remastered",
+    "fileName": "sir-ababol-remastered.nes",
+    "mapper": 0,
+    "genre": "经典 NROM 横版平台",
+    "url": "https://raw.githubusercontent.com/retrobrews/nes-games/master/sir-ababol-remastered.nes",
+    "license": "Open Source Homebrew (Mojon Twins)"
+  },
+  {
+    "id": "owlia",
+    "title": "The Legends of Owlia",
+    "fileName": "owlia.nes",
+    "mapper": 2,
+    "genre": "塞尔达风俯视冒险",
+    "url": "https://raw.githubusercontent.com/retrobrews/nes-games/master/owlia.nes",
+    "license": "Freeware Homebrew (Gradual Games)"
+  },
+  {
+    "id": "nomolos",
+    "title": "Nomolos: Storming the Catsle",
+    "fileName": "nomolos.nes",
+    "mapper": 2,
+    "genre": "动作平台过关",
+    "url": "https://raw.githubusercontent.com/retrobrews/nes-games/master/nomolos.nes",
+    "license": "Freeware Homebrew (Gradual Games)"
+  },
+  {
+    "id": "super-tilt-bro",
+    "title": "Super Tilt Bro.",
+    "fileName": "super-tilt-bro.nes",
+    "mapper": 0,
+    "genre": "大乱斗平台格斗",
+    "url": "https://raw.githubusercontent.com/retrobrews/nes-games/master/super-tilt-bro.nes",
+    "license": "Open Source WTFPL (Sylvain Gadrat)"
+  },
+  {
+    "id": "cheril-the-goddess",
+    "title": "Cheril the Goddess",
+    "fileName": "cheril-the-goddess.nes",
+    "mapper": 2,
+    "genre": "恶魔城风洞窟探索",
+    "url": "https://raw.githubusercontent.com/retrobrews/nes-games/master/cheril-the-goddess.nes",
+    "license": "Open Source Homebrew (Mojon Twins)"
+  },
+  {
+    "id": "super-uwol",
+    "title": "Super UWOL",
+    "fileName": "superuwol.nes",
+    "mapper": 0,
+    "genre": "快节奏关卡动作",
+    "url": "https://raw.githubusercontent.com/retrobrews/nes-games/master/superuwol.nes",
+    "license": "Open Source Homebrew (Mojon Twins)"
+  }
+]

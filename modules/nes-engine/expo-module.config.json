@@ -1,0 +1,10 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["NesEngineModule"],
+    "podspecPath": "NesEngine.podspec"
+  },
+  "android": {
+    "modules": ["expo.modules.nesengine.NesEngineModule"]
+  }
+}

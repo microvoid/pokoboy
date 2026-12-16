@@ -1,0 +1,21 @@
+--- a/src/cpu/drc/runtime/code_cache.cpp
++++ b/src/cpu/drc/runtime/code_cache.cpp
+@@ -6,6 +6,9 @@
+ #else
+ #include <sys/mman.h>
+ #include <unistd.h>
++#if defined(__APPLE__)
++#include <libkern/OSCacheControl.h>
++#endif
+ #endif
+ 
+ namespace drc {
+@@ -58,6 +61,8 @@ static void flush_icache(u8* p, size_t n)
+ {
+ #if defined(__x86_64__) || defined(__i386__)
+ 	(void)p; (void)n;		// coherent on x86
++#elif defined(__APPLE__)
++	sys_icache_invalidate(p, n);
+ #else
+ 	__builtin___clear_cache(reinterpret_cast<char*>(p), reinterpret_cast<char*>(p + n));
+ #endif

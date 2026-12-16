@@ -1,25 +1,46 @@
 {
   "expo": {
-    "name": "nes-pocket",
-    "slug": "nes-pocket",
+    "name": "PokoBoy",
+    "slug": "pokoboy",
+    "scheme": "pokoboy",
     "version": "1.0.0",
-    "orientation": "portrait",
+    "orientation": "default",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "light",
+    "userInterfaceStyle": "automatic",
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "com.pokoboy.app",
+      "infoPlist": {
+        "NSCameraUsageDescription": "Scan retro game ROM QR codes to download and play instantly / 扫描游戏 ROM 二维码并下载开玩",
+        "NSAppTransportSecurity": {
+          "NSAllowsArbitraryLoads": true
+        }
+      }
     },
     "android": {
+      "package": "com.pokoboy.app",
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
+        "backgroundColor": "#CE382C",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
-      "predictiveBackGestureEnabled": false
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.VIBRATE"
+      ],
+      "predictiveBackGestureEnabled": true
     },
-    "web": {
-      "favicon": "./assets/favicon.png"
-    }
+    "plugins": [
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Scan retro game ROM QR codes to download and play instantly / 扫描游戏 ROM 二维码并下载开玩"
+        }
+      ],
+      "expo-sqlite",
+      "expo-screen-orientation",
+      "./plugins/withPokoBoyAndroid"
+    ]
   }
 }
