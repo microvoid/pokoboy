@@ -261,14 +261,23 @@ class NesGamepadView(context: Context) : View(context) {
       val leftGrip = max(dp(92f), lensLeft - padL - dp(10f))
       val rightGrip = max(dp(92f), (w - padR) - lensRight - dp(10f))
 
-      dpadR = min(dp(54f), max(dp(42f), (leftGrip - dp(14f)) * 0.44f))
-      abR = min(dp(25f), max(dp(19f), (rightGrip - dp(16f)) * (if (usesTwoButtonStadium) 0.195f else 0.175f)))
+      dpadR = min(dp(54f), max(dp(40f), (leftGrip - dp(14f)) * 0.42f))
+      abR = when (resolvedDeckKind) {
+        DeckKind.TWO_BUTTON -> min(dp(25f), max(dp(19f), (rightGrip - dp(16f)) * 0.195f))
+        DeckKind.FOUR_DIAMOND -> min(dp(22f), max(dp(15f), (rightGrip - dp(10f)) / 6.0f))
+        DeckKind.SIX_ARC -> min(dp(20f), max(dp(14f), (rightGrip - dp(10f)) / 6.6f))
+      }
 
       val yFactor = if (showsShoulders) 0.58f else 0.54f
+      val abSpan = when (resolvedDeckKind) {
+        DeckKind.TWO_BUTTON -> abR * 2.35f
+        DeckKind.FOUR_DIAMOND -> abR * 2.95f
+        DeckKind.SIX_ARC -> abR * 3.25f
+      }
       dpadCx = clamp(padL + leftGrip * 0.5f + landscapeDpadDx, padL + dpadR + dp(8f), lensLeft - dpadR - dp(12f))
       dpadCy = clamp(h * yFactor + landscapeDpadDy, dp(84f), h - padB - dpadR - dp(32f))
-      abCx = clamp(lensRight + dp(10f) + rightGrip * 0.5f + landscapeAbDx, lensRight + abR * 2.1f + dp(10f), w - padR - abR * 2.1f)
-      abCy = clamp(h * yFactor + landscapeAbDy, dp(84f), h - padB - abR - dp(36f))
+      abCx = clamp(lensRight + dp(10f) + rightGrip * 0.5f + landscapeAbDx, lensRight + abSpan + dp(6f), w - padR - abSpan - dp(4f))
+      abCy = clamp(h * yFactor + landscapeAbDy, dp(84f), h - padB - abSpan - dp(24f))
 
       val qsX = padL + max(0f, (leftGrip - dp(76f)) * 0.5f)
       quickSaveRect.set(qsX, padT, qsX + dp(76f), padT + dp(28f))
@@ -577,6 +586,11 @@ class NesGamepadView(context: Context) : View(context) {
 
   override fun onDraw(canvas: Canvas) {
     super.onDraw(canvas)
+    // Always reset shared Paint alpha & shader before drawing — drawSpeakerGrille() uses semi-transparent
+    // alpha at the end of each frame, and Android does NOT reset Paint.alpha when a Shader is attached.
+    fillPaint.shader = null
+    fillPaint.alpha = 255
+    strokePaint.alpha = 255
     val vis = currentTouchMask or externalVisualMask
     val dark = isDarkTheme
 
@@ -659,6 +673,7 @@ class NesGamepadView(context: Context) : View(context) {
   }
 
   private fun drawSculptedDPad(canvas: Canvas, vis: Int, dark: Boolean) {
+    fillPaint.alpha = 255
     val dishR = dpadR + dp(if (isLandscape) 8f else 11f)
     fillPaint.shader = LinearGradient(
       dpadCx, dpadCy - dishR, dpadCx, dpadCy + dishR,
@@ -690,6 +705,7 @@ class NesGamepadView(context: Context) : View(context) {
   }
 
   private fun drawSculptedActionDeck(canvas: Canvas, vis: Int, dark: Boolean) {
+    fillPaint.alpha = 255
     val wellTop = if (dark) Color.rgb(13, 14, 18) else Color.rgb(203, 199, 188)
     val wellBot = if (dark) Color.rgb(24, 25, 31) else Color.rgb(224, 220, 212)
 
@@ -728,6 +744,7 @@ class NesGamepadView(context: Context) : View(context) {
   }
 
   private fun drawDomedButton(canvas: Canvas, cx: Float, cy: Float, baseR: Float, label: String, pressed: Boolean, primaryAccent: Boolean) {
+    fillPaint.alpha = 255
     val r = baseR * if (pressed) 0.94f else 1.0f
     val colors = if (pressed || primaryAccent) {
       intArrayOf(

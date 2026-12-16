@@ -46,6 +46,8 @@ yarn-error.*
 /scripts/batch-verify-report.json
 /modules/nes-engine/ios/Frameworks/
 /modules/nes-engine/android/src/main/jniLibs/
+/modules/nes-engine/android/.cxx/
+/modules/nes-engine/android/build/
 *.apk
 *.aab
 *.ipa

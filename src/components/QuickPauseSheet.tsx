@@ -618,6 +618,7 @@ export function QuickPauseSheet({
                       value={preferences.showTurbo}
                       onValueChange={(v) => onUpdatePrefs({ showTurbo: v })}
                       trackColor={{ false: palette.surfaceSecondary, true: palette.accent }}
+                      thumbColor="#FFFFFF"
                     />
                   </View>
                 </>
@@ -694,6 +695,7 @@ export function QuickPauseSheet({
                   value={preferences.muted}
                   onValueChange={(v) => onUpdatePrefs({ muted: v })}
                   trackColor={{ false: palette.surfaceSecondary, true: palette.accent }}
+                  thumbColor="#FFFFFF"
                 />
               </View>
             </View>

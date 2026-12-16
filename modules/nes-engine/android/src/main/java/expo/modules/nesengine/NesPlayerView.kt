@@ -1,6 +1,7 @@
 package expo.modules.nesengine
 
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.*
 import android.hardware.input.InputManager
 import android.media.AudioAttributes
@@ -14,6 +15,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowInsets
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
@@ -38,6 +40,11 @@ class NesPlayerView(context: Context, appContext: AppContext) : ExpoView(context
   val onLayoutEditFinished by EventDispatcher()
   val onRomStatusChange by EventDispatcher()
 
+  // Let ExpoView run Android measure/layout passes so dynamic aspect-ratio, layout-mode,
+  // and window-inset updates propagate cleanly to our native child views under Fabric.
+  override val shouldUseAndroidLayout: Boolean = true
+
+  private val stageLayout = FrameLayout(context)
   private val screenView = ScreenCanvasView(context)
   private val gamepadView = NesGamepadView(context)
   private val inputManager = context.getSystemService(Context.INPUT_SERVICE) as? InputManager
@@ -63,13 +70,15 @@ class NesPlayerView(context: Context, appContext: AppContext) : ExpoView(context
   private var hwInputActivated = false
 
   init {
-    val isDark = (context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES
-    setBackgroundColor(if (isDark) Color.rgb(24, 26, 32) else Color.rgb(235, 232, 224))
+    applyChassisBackground()
     isFocusable = true
     isFocusableInTouchMode = true
 
-    addView(screenView, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-    addView(gamepadView, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+    // ExpoView inherits from horizontal LinearLayout; host both full-bleed layers inside a
+    // FrameLayout so gamepadView overlays screenView instead of being pushed off-screen right.
+    addView(stageLayout, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+    stageLayout.addView(screenView, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+    stageLayout.addView(gamepadView, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
 
     gamepadView.onPauseTapped = {
       setPaused(true)
@@ -90,10 +99,42 @@ class NesPlayerView(context: Context, appContext: AppContext) : ExpoView(context
     activeInstance = this
   }
 
+  private fun isDarkTheme(): Boolean =
+    (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+
+  private fun applyChassisBackground() {
+    val dark = isDarkTheme()
+    setBackgroundColor(if (dark) Color.rgb(24, 26, 32) else Color.rgb(235, 232, 224))
+    screenView.isDark = dark
+    screenView.invalidate()
+    gamepadView.invalidate()
+    appContext.currentActivity?.window?.let { win ->
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        win.isNavigationBarContrastEnforced = false
+      }
+      @Suppress("DEPRECATION")
+      run {
+        win.navigationBarColor = Color.TRANSPARENT
+      }
+      androidx.core.view.WindowCompat.getInsetsController(win, this).apply {
+        isAppearanceLightNavigationBars = !dark
+        isAppearanceLightStatusBars = !dark
+      }
+    }
+  }
+
+  override fun onConfigurationChanged(newConfig: Configuration?) {
+    super.onConfigurationChanged(newConfig)
+    applyChassisBackground()
+    requestLayout()
+  }
+
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
     activeInstance = this
+    applyChassisBackground()
     requestFocus()
+    requestApplyInsets()
     Choreographer.getInstance().postFrameCallback(this)
     if (!isPausedState && NesCoreJni.nativeIsLoaded()) {
       startAudio()
@@ -119,14 +160,33 @@ class NesPlayerView(context: Context, appContext: AppContext) : ExpoView(context
   }
 
   override fun onApplyWindowInsets(insets: WindowInsets): WindowInsets {
+    if (width > 0 && height > 0) {
+      updateStageGeometry(width.toFloat(), height.toFloat())
+    }
     requestLayout()
     return super.onApplyWindowInsets(insets)
   }
 
   override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
     super.onLayout(changed, left, top, right, bottom)
-    val w = (right - left).toFloat()
-    val h = (bottom - top).toFloat()
+    val iw = right - left
+    val ih = bottom - top
+    if (iw <= 0 || ih <= 0) return
+
+    // Guard against Fabric/Yoga laying out the ExpoView without re-measuring nested Android children.
+    if (stageLayout.width != iw || stageLayout.height != ih ||
+        screenView.width != iw || screenView.height != ih ||
+        gamepadView.width != iw || gamepadView.height != ih) {
+      val wSpec = MeasureSpec.makeMeasureSpec(iw, MeasureSpec.EXACTLY)
+      val hSpec = MeasureSpec.makeMeasureSpec(ih, MeasureSpec.EXACTLY)
+      stageLayout.measure(wSpec, hSpec)
+      stageLayout.layout(0, 0, iw, ih)
+    }
+
+    updateStageGeometry(iw.toFloat(), ih.toFloat())
+  }
+
+  private fun updateStageGeometry(w: Float, h: Float) {
     if (w <= 0f || h <= 0f) return
     val density = resources.displayMetrics.density
     val sys = systemInsetsRect()
@@ -136,14 +196,16 @@ class NesPlayerView(context: Context, appContext: AppContext) : ExpoView(context
     if (isLandscape) {
       val topPad = max(sys.top.toFloat(), 8f * density)
       val botPad = max(sys.bottom.toFloat(), 8f * density)
-      val sidePad = max(sys.left.toFloat(), 16f * density) + max(sys.right.toFloat(), 16f * density)
+      val leftInset = max(sys.left.toFloat(), 14f * density)
+      val rightInset = max(sys.right.toFloat(), 14f * density)
+      val usableW = max(200f * density, w - leftInset - rightInset)
       val availH = max(140f * density, h - topPad - botPad)
       val maxSH = max(120f * density, availH - 20f * density)
-      val maxSW = max(160f * density, w - sidePad - 240f * density)
+      val maxSW = max(160f * density, usableW - 264f * density)
       var sw = min(maxSW, maxSH * aspect)
       var sh = sw / aspect
       if (sh > maxSH) { sh = maxSH; sw = sh * aspect }
-      val sx = (w - sw) * 0.5f
+      val sx = leftInset + (usableW - sw) * 0.5f
       val sy = topPad + (availH - sh) * 0.5f
       screenView.lensRect.set(sx - 12f * density, sy - 10f * density, sx + sw + 12f * density, sy + sh + 10f * density)
       screenView.targetRect.set(sx, sy, sx + sw, sy + sh)
@@ -170,10 +232,14 @@ class NesPlayerView(context: Context, appContext: AppContext) : ExpoView(context
       gamepadView.lensFrame = screenView.lensRect
     }
     screenView.invalidate()
+    gamepadView.invalidate()
   }
 
   fun setGamepadLayout(mode: String) {
     gamepadView.layoutMode = mode.lowercase()
+    if (width > 0 && height > 0) {
+      updateStageGeometry(width.toFloat(), height.toFloat())
+    }
     requestLayout()
   }
 
@@ -206,6 +272,9 @@ class NesPlayerView(context: Context, appContext: AppContext) : ExpoView(context
       screenView.wordmark = wordmarkFor(resolved)
       val ratio = NesCoreJni.nativeGetAspectRatio()
       currentAspectRatio = if (ratio > 0.2f) ratio else (4f / 3f)
+      if (width > 0 && height > 0) {
+        updateStageGeometry(width.toFloat(), height.toFloat())
+      }
       requestLayout()
       NesCoreJni.nativeStepFrame()
       NesCoreJni.nativeStepFrame()
@@ -459,19 +528,32 @@ class NesPlayerView(context: Context, appContext: AppContext) : ExpoView(context
 
   private class ScreenCanvasView(context: Context) : View(context) {
     var currentBitmap: Bitmap? = null
+    var isDark = false
     val lensRect = RectF()
     val targetRect = RectF()
     var showLensLip = true
     var wordmark = "POKOBOY · NES"
     private val density = context.resources.displayMetrics.density
-    private val lensPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(18, 19, 24) }
+    private val chassisPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val lensPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val lensBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      style = Paint.Style.STROKE
+      strokeWidth = 1f * density
+    }
+    private val bezelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK }
     private val ledPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(56, 214, 138) }
+    private val powerLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      color = Color.rgb(122, 126, 140)
+      textSize = 7.5f * density
+      textAlign = Paint.Align.LEFT
+      typeface = Typeface.DEFAULT_BOLD
+    }
     private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
       color = Color.rgb(132, 136, 150)
       textSize = 9.5f * density
       textAlign = Paint.Align.CENTER
       typeface = Typeface.DEFAULT_BOLD
-      letterSpacing = 0.22f
+      letterSpacing = 0.20f
     }
     private val pixelPaint = Paint().apply {
       isFilterBitmap = false
@@ -480,8 +562,32 @@ class NesPlayerView(context: Context, appContext: AppContext) : ExpoView(context
 
     override fun onDraw(canvas: Canvas) {
       super.onDraw(canvas)
+      // Sculpted handheld chassis gradient matching iOS & DESIGN.md
+      chassisPaint.shader = LinearGradient(
+        0f, 0f, 0f, height.toFloat(),
+        if (isDark) Color.rgb(30, 32, 39) else Color.rgb(239, 236, 230),
+        if (isDark) Color.rgb(19, 20, 25) else Color.rgb(225, 221, 212),
+        Shader.TileMode.CLAMP
+      )
+      canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), chassisPaint)
+      chassisPaint.shader = null
+
       if (!lensRect.isEmpty) {
-        canvas.drawRoundRect(lensRect, 20f * density, 20f * density, lensPaint)
+        val r = 20f * density
+        lensPaint.shader = LinearGradient(
+          lensRect.centerX(), lensRect.top, lensRect.centerX(), lensRect.bottom,
+          Color.rgb(25, 26, 32),
+          Color.rgb(14, 15, 18),
+          Shader.TileMode.CLAMP
+        )
+        canvas.drawRoundRect(lensRect, r, r, lensPaint)
+        lensPaint.shader = null
+
+        lensBorderPaint.color = if (isDark) Color.argb(34, 255, 255, 255) else Color.argb(30, 0, 0, 0)
+        canvas.drawRoundRect(lensRect, r, r, lensBorderPaint)
+      }
+      if (!targetRect.isEmpty) {
+        canvas.drawRoundRect(targetRect, 4f * density, 4f * density, bezelPaint)
       }
       val bmp = currentBitmap
       if (bmp != null && !targetRect.isEmpty) {
@@ -489,7 +595,10 @@ class NesPlayerView(context: Context, appContext: AppContext) : ExpoView(context
       }
       if (showLensLip && !lensRect.isEmpty) {
         val lipMidY = (targetRect.bottom + lensRect.bottom) * 0.5f
-        canvas.drawCircle(targetRect.left + 8f * density, lipMidY, 2.8f * density, ledPaint)
+        val ledX = lensRect.left + 16f * density
+        canvas.drawCircle(ledX, lipMidY, 2.75f * density, ledPaint)
+        val pfm = powerLabelPaint.fontMetrics
+        canvas.drawText("POWER", ledX + 7f * density, lipMidY - (pfm.ascent + pfm.descent) * 0.5f, powerLabelPaint)
         val fm = labelPaint.fontMetrics
         canvas.drawText(wordmark, lensRect.centerX(), lipMidY - (fm.ascent + fm.descent) * 0.5f, labelPaint)
       }
