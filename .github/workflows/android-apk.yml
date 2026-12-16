@@ -102,12 +102,12 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: Install Android SDK 37, NDK 27.1.12297006 & CMake
+      - name: Install Android NDK 27.1.12297006, CMake & SDK 36
         run: |
           SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           SDKMGR="$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1)"
           yes | "$SDKMGR" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
-          "$SDKMGR" --sdk_root="$SDK_ROOT" "ndk;27.1.12297006" "cmake;3.22.1" "platforms;android-37" "build-tools;37.0.0" "platforms;android-36" "build-tools;36.0.0"
+          "$SDKMGR" --sdk_root="$SDK_ROOT" "ndk;27.1.12297006" "cmake;3.22.1" "platforms;android-36" "build-tools;36.0.0"
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/27.1.12297006" >> "$GITHUB_ENV"
