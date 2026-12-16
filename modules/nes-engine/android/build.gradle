@@ -1,14 +1,19 @@
-apply plugin: 'com.android.library'
-apply plugin: 'org.jetbrains.kotlin.android'
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+def reactNativeArchitectures() {
+  def value = project.getProperties().get("reactNativeArchitectures")
+  return value ? value.split(",") : ["armeabi-v7a", "arm64-v8a", "x86", "x86_64"]
+}
 
 group = 'expo.modules.nesengine'
 version = '1.0.0'
 
-def expoModulesCorePlugin = new File(project(":expo-modules-core").projectDir.absolutePath, "ExpoModulesCorePlugin.gradle")
-apply from: expoModulesCorePlugin
-applyKotlinExpoModulesCorePlugin()
-useCoreDependencies()
-useExpoPublishing()
+expoModule {
+  v2 true
+}
 
 android {
   namespace "expo.modules.nesengine"
@@ -23,6 +28,8 @@ android {
     consumerProguardFiles "consumer-rules.pro"
     externalNativeBuild {
       cmake {
+        abiFilters (*reactNativeArchitectures())
+        arguments "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON"
         cppFlags "-std=c++17 -O2"
         cFlags "-O2 -w"
       }
@@ -33,7 +40,7 @@ android {
       path "src/main/cpp/CMakeLists.txt"
     }
   }
-  lintOptions {
+  lint {
     abortOnError false
   }
 }

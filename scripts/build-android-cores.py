@@ -174,7 +174,7 @@ MGBA_EXPORT const char* const projectVersion = "0.10.3";
 
     tmp_so = os.path.join(work_dir, "libcore_mgba.so")
     run_cmd(
-        [cc, "-shared", "-Wl,-soname,libcore_mgba.so", "-o", tmp_so] + objs + ["-lm", "-llog"],
+        [cc, "-shared", "-Wl,-z,max-page-size=16384", "-Wl,-soname,libcore_mgba.so", "-o", tmp_so] + objs + ["-lm", "-llog"],
         label="mGBA link",
     )
     strip_and_install(tmp_so, out_so, strip_bin)
@@ -191,7 +191,7 @@ def build_snes9x_android(src_dir: str, cc: str, cxx: str, ar: str, strip_bin: st
             f"CC={cc}",
             f"CXX={cxx}",
             f"AR={ar}",
-            "SHARED=-shared -Wl,--version-script=libretro/link.T -Wl,-soname,libcore_snes9x.so",
+            "SHARED=-shared -Wl,-z,max-page-size=16384 -Wl,--version-script=libretro/link.T -Wl,-soname,libcore_snes9x.so",
             f"-j{jobs}",
         ],
         cwd=src_dir,
@@ -213,7 +213,7 @@ def build_genplus_android(src_dir: str, cc: str, cxx: str, ar: str, strip_bin: s
             f"CXX={cxx}",
             f"AR={ar}",
             "LIBS=-lm -lz",
-            "SHARED=-shared -Wl,--version-script=libretro/link.T -Wl,--no-undefined -Wl,-soname,libcore_genplus.so",
+            "SHARED=-shared -Wl,-z,max-page-size=16384 -Wl,--version-script=libretro/link.T -Wl,--no-undefined -Wl,-soname,libcore_genplus.so",
             f"-j{jobs}",
         ],
         cwd=src_dir,
@@ -239,7 +239,7 @@ def build_fbneo_android(src_dir: str, cc: str, cxx: str, ar: str, strip_bin: str
             f"CXX={cxx}",
             f"LD={cxx}",
             f"AR={ar}",
-            "SHARED=-shared -Wl,-no-undefined -Wl,--version-script=link.T -Wl,-soname,libcore_fbneo.so",
+            "SHARED=-shared -Wl,-z,max-page-size=16384 -Wl,-no-undefined -Wl,--version-script=link.T -Wl,-soname,libcore_fbneo.so",
             "LDFLAGS=-static-libstdc++ -fPIC",
             "LIBS=-lm -lz -llog",
             f"-j{jobs}",

@@ -9,10 +9,82 @@ permissions:
   contents: write
 
 jobs:
-  build-android:
-    name: Build Standalone Release APK (arm64-v8a + 5 Native Cores)
+  build-cores:
+    name: Build Native Core (${{ matrix.core }})
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - core: mgba
+            so: libcore_mgba.so
+            repo: https://github.com/mgba-emu/mgba.git
+            dir: mgba
+            patch: ""
+          - core: snes9x
+            so: libcore_snes9x.so
+            repo: https://github.com/libretro/snes9x2010.git
+            dir: snes9x2010
+            patch: scripts/patches/snes9x2010-homebrew-romsize.patch
+          - core: genplus
+            so: libcore_genplus.so
+            repo: https://github.com/libretro/Genesis-Plus-GX.git
+            dir: genplusgx
+            patch: ""
+          - core: fbneo
+            so: libcore_fbneo.so
+            repo: https://github.com/libretro/FBNeo.git
+            dir: fbneo
+            patch: ""
+
+    steps:
+      - name: Checkout PokoBoy
+        uses: actions/checkout@v4
+
+      - name: Restore Cached Core (${{ matrix.core }})
+        id: core-cache
+        uses: actions/cache@v4
+        with:
+          path: out-core
+          key: pokoboy-android-core-${{ matrix.core }}-v2-${{ hashFiles('scripts/build-android-cores.py', 'scripts/patches/**') }}
+
+      - name: Install Android NDK 27.1.12297006
+        if: steps.core-cache.outputs.cache-hit != 'true'
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SDKMGR="$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1)"
+          yes | "$SDKMGR" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
+          "$SDKMGR" --sdk_root="$SDK_ROOT" "ndk;27.1.12297006"
+          echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/27.1.12297006" >> "$GITHUB_ENV"
+
+      - name: Clone & Build ${{ matrix.core }} (arm64-v8a)
+        if: steps.core-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p /tmp/pokoboy-cores /tmp/pokoboy-android-work out-core
+          git clone --depth 1 "${{ matrix.repo }}" "/tmp/pokoboy-cores/${{ matrix.dir }}"
+          if [[ -n "${{ matrix.patch }}" ]]; then
+            git -C "/tmp/pokoboy-cores/${{ matrix.dir }}" apply "$GITHUB_WORKSPACE/${{ matrix.patch }}"
+          fi
+          python3 scripts/build-android-cores.py \
+            --cores-dir /tmp/pokoboy-cores \
+            --out-dir out-core \
+            --work-dir /tmp/pokoboy-android-work \
+            --only "${{ matrix.core }}"
+          ls -lh out-core/
+
+      - name: Upload Built Core Artifact (${{ matrix.core }})
+        uses: actions/upload-artifact@v4
+        with:
+          name: core-${{ matrix.core }}
+          path: out-core/${{ matrix.so }}
+          retention-days: 7
+
+  build-apk:
+    name: Build Standalone Release APK (arm64-v8a + 5 Native Cores)
+    needs: build-cores
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
 
     steps:
       - name: Checkout PokoBoy
@@ -30,16 +102,25 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: Install Android NDK 27.1.12297006 & SDK 36
+      - name: Install Android SDK 37, NDK 27.1.12297006 & CMake
         run: |
           SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           SDKMGR="$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1)"
-          echo "Using sdkmanager: $SDKMGR"
           yes | "$SDKMGR" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
-          "$SDKMGR" --sdk_root="$SDK_ROOT" "ndk;27.1.12297006" "cmake;3.22.1" "platforms;android-36" "build-tools;36.0.0"
+          "$SDKMGR" --sdk_root="$SDK_ROOT" "ndk;27.1.12297006" "cmake;3.22.1" "platforms;android-37" "build-tools;37.0.0" "platforms;android-36" "build-tools;36.0.0"
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/27.1.12297006" >> "$GITHUB_ENV"
+
+      - name: Download All 4 Built Native Cores
+        uses: actions/download-artifact@v4
+        with:
+          pattern: core-*
+          path: modules/nes-engine/android/src/main/jniLibs/arm64-v8a
+          merge-multiple: true
+
+      - name: Verify Downloaded Native Cores
+        run: ls -lh modules/nes-engine/android/src/main/jniLibs/arm64-v8a/
 
       - name: Install JS Dependencies & Static Checks
         run: |
@@ -47,28 +128,6 @@ jobs:
           npx tsc --noEmit
           npm run i18n:check
           npm run test:rom
-
-      - name: Restore Cached Android Native Cores (arm64-v8a)
-        id: cores-cache
-        uses: actions/cache@v4
-        with:
-          path: modules/nes-engine/android/src/main/jniLibs/arm64-v8a
-          key: pokoboy-android-cores-v1-${{ hashFiles('scripts/build-android-cores.py', 'scripts/patches/**') }}
-
-      - name: Clone & Build 4 Native Libretro Cores (mGBA, Snes9x 2010, Genesis Plus GX, FBNeo)
-        if: steps.cores-cache.outputs.cache-hit != 'true'
-        run: |
-          mkdir -p /tmp/pokoboy-cores /tmp/pokoboy-android-work
-          git clone --depth 1 https://github.com/mgba-emu/mgba.git /tmp/pokoboy-cores/mgba
-          git clone --depth 1 https://github.com/libretro/snes9x2010.git /tmp/pokoboy-cores/snes9x2010
-          git -C /tmp/pokoboy-cores/snes9x2010 apply "$GITHUB_WORKSPACE/scripts/patches/snes9x2010-homebrew-romsize.patch"
-          git clone --depth 1 https://github.com/libretro/Genesis-Plus-GX.git /tmp/pokoboy-cores/genplusgx
-          git clone --depth 1 https://github.com/libretro/FBNeo.git /tmp/pokoboy-cores/fbneo
-          python3 scripts/build-android-cores.py \
-            --cores-dir /tmp/pokoboy-cores \
-            --out-dir modules/nes-engine/android/src/main/jniLibs/arm64-v8a \
-            --work-dir /tmp/pokoboy-android-work
-          ls -lh modules/nes-engine/android/src/main/jniLibs/arm64-v8a/
 
       - name: Expo Prebuild (Android)
         run: npx expo prebuild --platform android --clean --no-install
