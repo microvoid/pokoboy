@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.res.Configuration
 import android.graphics.*
 import android.os.Build
+import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -184,6 +185,8 @@ class NesGamepadView(context: Context) : View(context) {
     @Suppress("DEPRECATION")
     context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
   }
+  private val hasVibrator: Boolean = try { vibrator?.hasVibrator() == true } catch (_: Throwable) { false }
+  private var lastHapticUptimeMs: Long = 0L
 
   private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
   private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
@@ -411,7 +414,10 @@ class NesGamepadView(context: Context) : View(context) {
   }
 
   private fun triggerHaptic(isAction: Boolean) {
-    if (hapticStrength == "off") return
+    if (hapticStrength == "off" || !hasVibrator) return
+    val now = SystemClock.uptimeMillis()
+    if (now - lastHapticUptimeMs < 18L) return
+    lastHapticUptimeMs = now
     val vib = vibrator ?: return
     val strong = hapticStrength == "strong"
     try {
@@ -434,27 +440,30 @@ class NesGamepadView(context: Context) : View(context) {
 
     when (actionMasked) {
       MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+        parent?.requestDisallowInterceptTouchEvent(true)
         val pid = event.getPointerId(actionIndex)
         val x = event.getX(actionIndex)
         val y = event.getY(actionIndex)
 
-        if (hitRectExpanded(pauseRect, x, y, dp(10f))) {
+        if (hitRectExpanded(pauseRect, x, y, dp(8f))) {
           triggerHaptic(false); resetAllTouches(); onPauseTapped?.invoke(); return true
         }
-        if (hitRectExpanded(quickSaveRect, x, y, dp(10f))) {
+        if (hitRectExpanded(quickSaveRect, x, y, dp(8f))) {
           triggerHaptic(false); onQuickSaveTapped?.invoke(); return true
         }
-        if (!rotateRect.isEmpty && hitRectExpanded(rotateRect, x, y, dp(10f))) {
+        if (!rotateRect.isEmpty && hitRectExpanded(rotateRect, x, y, dp(8f))) {
           triggerHaptic(false); resetAllTouches(); onRotateTapped?.invoke(); return true
         }
 
-        if (dpadPointerId == MotionEvent.INVALID_POINTER_ID &&
-          hypot((x - dpadCx).toDouble(), (y - dpadCy).toDouble()) <= dpadR + dp(22f)
+        val directBtnMask = computeButtonsAt(x, y)
+        if (directBtnMask == 0 &&
+          dpadPointerId == MotionEvent.INVALID_POINTER_ID &&
+          hypot((x - dpadCx).toDouble(), (y - dpadCy).toDouble()) <= dpadR + dp(40f)
         ) {
           dpadPointerId = pid
           lastDpadDir = computeDpadDir(x, y, lastDpadDir)
         } else {
-          otherPointerMasks[pid] = computeButtonsAt(x, y)
+          otherPointerMasks[pid] = directBtnMask
         }
         commitMask()
       }
@@ -462,8 +471,32 @@ class NesGamepadView(context: Context) : View(context) {
         for (i in 0 until event.pointerCount) {
           val pid = event.getPointerId(i)
           val x = event.getX(i); val y = event.getY(i)
-          if (pid == dpadPointerId) lastDpadDir = computeDpadDir(x, y, lastDpadDir)
-          else if (otherPointerMasks.containsKey(pid)) otherPointerMasks[pid] = computeButtonsAt(x, y)
+          if (pid == dpadPointerId) {
+            val dpadDist = hypot((x - dpadCx).toDouble(), (y - dpadCy).toDouble())
+            val crossBtn = if (dpadDist > dpadR * 2.2) computeButtonsAt(x, y) else 0
+            if (crossBtn != 0) {
+              dpadPointerId = MotionEvent.INVALID_POINTER_ID
+              lastDpadDir = 0
+              otherPointerMasks[pid] = crossBtn
+            } else {
+              lastDpadDir = computeDpadDir(x, y, lastDpadDir)
+            }
+          } else {
+            val prevMask = otherPointerMasks[pid] ?: 0
+            val btnMask = computeButtonsAt(x, y)
+            // Allow sliding thumb from outside straight onto the D-pad without lifting!
+            if (btnMask == 0 &&
+              dpadPointerId == MotionEvent.INVALID_POINTER_ID &&
+              prevMask == 0 &&
+              hypot((x - dpadCx).toDouble(), (y - dpadCy).toDouble()) <= dpadR + dp(34f)
+            ) {
+              otherPointerMasks.remove(pid)
+              dpadPointerId = pid
+              lastDpadDir = computeDpadDir(x, y, lastDpadDir)
+            } else {
+              otherPointerMasks[pid] = btnMask
+            }
+          }
         }
         commitMask()
       }
@@ -523,12 +556,12 @@ class NesGamepadView(context: Context) : View(context) {
 
   private fun computeDpadDir(x: Float, y: Float, prev: Int): Int {
     val dx = x - dpadCx; val dy = y - dpadCy
-    if (hypot(dx.toDouble(), dy.toDouble()) < dpadR * 0.18f) return 0
+    if (hypot(dx.toDouble(), dy.toDouble()) < dpadR * 0.10f) return 0
     var deg = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat()
     if (deg < 0f) deg += 360f
     val wasDiag = ((prev and (NesCoreJni.BTN_UP or NesCoreJni.BTN_DOWN)) != 0) &&
       ((prev and (NesCoreJni.BTN_LEFT or NesCoreJni.BTN_RIGHT)) != 0)
-    val cardLim = 45f - (if (wasDiag) 24f else 18f)
+    val cardLim = 45f - (if (wasDiag) 22f else 16f)
     return when {
       deg <= cardLim || deg >= 360f - cardLim -> NesCoreJni.BTN_RIGHT
       deg < 90f - cardLim -> NesCoreJni.BTN_RIGHT or NesCoreJni.BTN_DOWN
@@ -543,27 +576,32 @@ class NesGamepadView(context: Context) : View(context) {
 
   private fun computeButtonsAt(x: Float, y: Float): Int {
     var m = 0
-    val hitScale = if (usesTwoButtonStadium) 1.32f else 1.18f
+    // Generous overlapping hit zones so sliding onto buttons or rolling thumb B->A never drops input
+    val hitScale = when (resolvedDeckKind) {
+      DeckKind.TWO_BUTTON -> 1.48f
+      DeckKind.FOUR_DIAMOND -> 1.50f
+      DeckKind.SIX_ARC -> 1.32f
+    }
     for (btn in faceButtons) {
       if (hypot((x - btn.cx).toDouble(), (y - btn.cy).toDouble()) <= btn.radius * hitScale) {
         m = m or btn.mask
       }
     }
-    if (usesTwoButtonStadium && hypot((x - abCx).toDouble(), (y - abCy).toDouble()) <= abR * 0.64f) {
+    if (usesTwoButtonStadium && hypot((x - abCx).toDouble(), (y - abCy).toDouble()) <= abR * 0.85f) {
       m = m or NesCoreJni.BTN_B or NesCoreJni.BTN_A
     }
     if (usesTwoButtonStadium && showTurboButtons) {
-      if (hypot((x - turboBCx).toDouble(), (y - turboBCy).toDouble()) <= dp(24f)) m = m or NesCoreJni.BTN_TURBO_B
-      if (hypot((x - turboACx).toDouble(), (y - turboACy).toDouble()) <= dp(24f)) m = m or NesCoreJni.BTN_TURBO_A
+      if (hypot((x - turboBCx).toDouble(), (y - turboBCy).toDouble()) <= dp(28f)) m = m or NesCoreJni.BTN_TURBO_B
+      if (hypot((x - turboACx).toDouble(), (y - turboACy).toDouble()) <= dp(28f)) m = m or NesCoreJni.BTN_TURBO_A
     }
-    if (!shoulderLRect.isEmpty && hitRectExpanded(shoulderLRect, x, y, dp(10f))) {
+    if (!shoulderLRect.isEmpty && hitRectExpanded(shoulderLRect, x, y, dp(18f))) {
       m = m or shoulderLMask
     }
-    if (!shoulderRRect.isEmpty && hitRectExpanded(shoulderRRect, x, y, dp(10f))) {
+    if (!shoulderRRect.isEmpty && hitRectExpanded(shoulderRRect, x, y, dp(18f))) {
       m = m or shoulderRMask
     }
-    if (hypot((x - selectCx).toDouble(), (y - selectCy).toDouble()) <= dp(30f)) m = m or NesCoreJni.BTN_SELECT
-    if (hypot((x - startCx).toDouble(), (y - startCy).toDouble()) <= dp(30f)) m = m or NesCoreJni.BTN_START
+    if (hypot((x - selectCx).toDouble(), (y - selectCy).toDouble()) <= dp(36f)) m = m or NesCoreJni.BTN_SELECT
+    if (hypot((x - startCx).toDouble(), (y - startCy).toDouble()) <= dp(36f)) m = m or NesCoreJni.BTN_START
     return m
   }
 
@@ -573,6 +611,8 @@ class NesGamepadView(context: Context) : View(context) {
     val prev = currentTouchMask
     if (next == prev) return
     currentTouchMask = next
+    // Commit atomic bitmask to C++ core FIRST for minimum input latency before haptics & redraw
+    NesCoreJni.nativeSetTouchPad(next)
     val dirBits = NesCoreJni.BTN_UP or NesCoreJni.BTN_DOWN or NesCoreJni.BTN_LEFT or NesCoreJni.BTN_RIGHT
     if ((next and dirBits) != (prev and dirBits) && (next and dirBits) != 0) triggerHaptic(false)
     val added = next and prev.inv()
@@ -580,7 +620,6 @@ class NesGamepadView(context: Context) : View(context) {
       NesCoreJni.BTN_L or NesCoreJni.BTN_R or NesCoreJni.BTN_TURBO_A or NesCoreJni.BTN_TURBO_B
     if ((added and actionBits) != 0) triggerHaptic(true)
     else if ((added and (NesCoreJni.BTN_SELECT or NesCoreJni.BTN_START)) != 0) triggerHaptic(false)
-    NesCoreJni.nativeSetTouchPad(next)
     invalidate()
   }
 

@@ -784,13 +784,14 @@ final class NesGamepadView: UIView {
         return
       }
 
-      if dpadTouch == nil && hypot(p.x - dpadCenter.x, p.y - dpadCenter.y) <= dpadRadius + 22 {
+      let directBtnMask = computeButtonMask(at: p)
+      if directBtnMask.isEmpty && dpadTouch == nil && hypot(p.x - dpadCenter.x, p.y - dpadCenter.y) <= dpadRadius + 40 {
         dpadTouch = touch
         lastDpadDirections = computeDpadDirections(at: p, previous: lastDpadDirections)
         continue
       }
 
-      otherTouchMasks[ObjectIdentifier(touch)] = computeButtonMask(at: p)
+      otherTouchMasks[ObjectIdentifier(touch)] = directBtnMask
     }
     commitTouchMask()
   }
@@ -817,9 +818,27 @@ final class NesGamepadView: UIView {
     for touch in touches {
       let p = touch.location(in: self)
       if touch === dpadTouch {
-        lastDpadDirections = computeDpadDirections(at: p, previous: lastDpadDirections)
-      } else if otherTouchMasks[ObjectIdentifier(touch)] != nil {
-        otherTouchMasks[ObjectIdentifier(touch)] = computeButtonMask(at: p)
+        let dpadDist = hypot(p.x - dpadCenter.x, p.y - dpadCenter.y)
+        let crossBtn: NesButtonMask = dpadDist > dpadRadius * 2.2 ? computeButtonMask(at: p) : []
+        if !crossBtn.isEmpty {
+          dpadTouch = nil
+          lastDpadDirections = []
+          otherTouchMasks[ObjectIdentifier(touch)] = crossBtn
+        } else {
+          lastDpadDirections = computeDpadDirections(at: p, previous: lastDpadDirections)
+        }
+      } else {
+        let tid = ObjectIdentifier(touch)
+        let prevMask = otherTouchMasks[tid] ?? []
+        let btnMask = computeButtonMask(at: p)
+        // Allow sliding thumb from outside straight onto the D-pad without lifting
+        if btnMask.isEmpty && dpadTouch == nil && prevMask.isEmpty && hypot(p.x - dpadCenter.x, p.y - dpadCenter.y) <= dpadRadius + 34 {
+          otherTouchMasks.removeValue(forKey: tid)
+          dpadTouch = touch
+          lastDpadDirections = computeDpadDirections(at: p, previous: lastDpadDirections)
+        } else {
+          otherTouchMasks[tid] = btnMask
+        }
       }
     }
     commitTouchMask()
@@ -855,7 +874,7 @@ final class NesGamepadView: UIView {
   private func computeDpadDirections(at p: CGPoint, previous: NesButtonMask) -> NesButtonMask {
     let dx = p.x - dpadCenter.x
     let dy = p.y - dpadCenter.y
-    if hypot(dx, dy) < dpadRadius * 0.18 {
+    if hypot(dx, dy) < dpadRadius * 0.10 {
       return []
     }
 
@@ -864,7 +883,7 @@ final class NesGamepadView: UIView {
 
     let wasDiagonal = (previous.contains(.up) || previous.contains(.down)) &&
                       (previous.contains(.left) || previous.contains(.right))
-    let diagHalf: CGFloat = wasDiagonal ? 24.0 : 18.0
+    let diagHalf: CGFloat = wasDiagonal ? 22.0 : 16.0
     let cardinalLimit: CGFloat = 45.0 - diagHalf
 
     if deg <= cardinalLimit || deg >= 360.0 - cardinalLimit {
@@ -889,32 +908,37 @@ final class NesGamepadView: UIView {
   private func computeButtonMask(at p: CGPoint) -> NesButtonMask {
     var mask: NesButtonMask = []
 
-    // Dynamic face buttons hit-test with thumb-roll tolerance
-    let hitScale: CGFloat = usesTwoButtonStadium ? 1.32 : 1.18
+    // Generous overlapping hit zones so sliding onto buttons or rolling thumb B->A never drops input
+    let hitScale: CGFloat
+    switch resolvedDeckKind {
+    case .twoButton:   hitScale = 1.48
+    case .fourDiamond: hitScale = 1.50
+    case .sixArc:      hitScale = 1.32
+    }
     for btn in faceButtons {
       if hypot(p.x - btn.center.x, p.y - btn.center.y) <= btn.radius * hitScale {
         mask.insert(btn.mask)
       }
     }
-    if usesTwoButtonStadium && hypot(p.x - abCenter.x, p.y - abCenter.y) <= abButtonRadius * 0.64 {
+    if usesTwoButtonStadium && hypot(p.x - abCenter.x, p.y - abCenter.y) <= abButtonRadius * 0.85 {
       mask.insert(.b)
       mask.insert(.a)
     }
 
     if usesTwoButtonStadium && showTurboButtons {
-      if hypot(p.x - turboBCenter.x, p.y - turboBCenter.y) <= 24 { mask.insert(.turboB) }
-      if hypot(p.x - turboACenter.x, p.y - turboACenter.y) <= 24 { mask.insert(.turboA) }
+      if hypot(p.x - turboBCenter.x, p.y - turboBCenter.y) <= 28 { mask.insert(.turboB) }
+      if hypot(p.x - turboACenter.x, p.y - turboACenter.y) <= 28 { mask.insert(.turboA) }
     }
 
-    if !shoulderLRect.isEmpty && shoulderLRect.insetBy(dx: -10, dy: -10).contains(p) {
+    if !shoulderLRect.isEmpty && shoulderLRect.insetBy(dx: -18, dy: -18).contains(p) {
       mask.insert(shoulderLMask)
     }
-    if !shoulderRRect.isEmpty && shoulderRRect.insetBy(dx: -10, dy: -10).contains(p) {
+    if !shoulderRRect.isEmpty && shoulderRRect.insetBy(dx: -18, dy: -18).contains(p) {
       mask.insert(shoulderRMask)
     }
 
-    if hypot(p.x - selectCenter.x, p.y - selectCenter.y) <= 30 { mask.insert(.select) }
-    if hypot(p.x - startCenter.x, p.y - startCenter.y) <= 30 { mask.insert(.start) }
+    if hypot(p.x - selectCenter.x, p.y - selectCenter.y) <= 36 { mask.insert(.select) }
+    if hypot(p.x - startCenter.x, p.y - startCenter.y) <= 36 { mask.insert(.start) }
     return mask
   }
 
@@ -927,6 +951,10 @@ final class NesGamepadView: UIView {
     if next == prev { return }
     currentTouchMask = next
 
+    // Write atomic mask to C++ core FIRST for minimum latency
+    NesCoreBridge.setTouchPadMask(next.rawValue)
+    onMaskChanged?(next.rawValue)
+
     let prevDir = prev.intersection(.dpadAll)
     let nextDir = next.intersection(.dpadAll)
     if nextDir != prevDir && !nextDir.isEmpty {
@@ -938,8 +966,6 @@ final class NesGamepadView: UIView {
       triggerHaptic(isActionButton: isAction)
     }
 
-    NesCoreBridge.setTouchPadMask(next.rawValue)
-    onMaskChanged?(next.rawValue)
     redrawControls()
   }
 

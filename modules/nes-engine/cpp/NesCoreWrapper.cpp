@@ -63,7 +63,9 @@ NesSystemType g_activeSystem = NES_SYSTEM_NES;
 std::string g_systemDir;
 
 // Lock-free controller masks (combined with OR + SOCD cleaning)
+// g_touchLatch ensures ultra-brief taps/slides (<16ms on 120Hz screens) are never dropped between 60Hz frames.
 std::atomic<uint16_t> g_touchPad{0};
+std::atomic<uint16_t> g_touchLatch{0};
 std::atomic<uint16_t> g_hwPad{0};
 std::atomic<uint64_t> g_frameCounter{0};
 
@@ -132,6 +134,7 @@ inline uint16_t sanitize_socd(uint16_t raw) {
 
 inline uint16_t compute_effective_pad() {
     uint16_t raw = sanitize_socd(g_touchPad.load(std::memory_order_relaxed) |
+                                 g_touchLatch.load(std::memory_order_relaxed) |
                                  g_hwPad.load(std::memory_order_relaxed));
     uint64_t f = g_frameCounter.load(std::memory_order_relaxed);
     // 15 Hz turbo duty cycle (2 frames ON, 2 frames OFF at 60Hz)
@@ -650,6 +653,7 @@ bool nes_core_load_rom_for_system(NesSystemType system, const uint8_t *rom_data,
     }
 
     g_touchPad.store(0, std::memory_order_relaxed);
+    g_touchLatch.store(0, std::memory_order_relaxed);
     g_hwPad.store(0, std::memory_order_relaxed);
     g_frameCounter.store(0, std::memory_order_relaxed);
     g_audioRead.store(0, std::memory_order_relaxed);
@@ -722,6 +726,7 @@ void nes_core_unload_rom(void) {
         g_loaded = false;
     }
     g_touchPad.store(0, std::memory_order_relaxed);
+    g_touchLatch.store(0, std::memory_order_relaxed);
     g_hwPad.store(0, std::memory_order_relaxed);
     g_audioRead.store(0, std::memory_order_relaxed);
     g_audioWrite.store(0, std::memory_order_relaxed);
@@ -760,7 +765,11 @@ const char *nes_core_get_core_name(void) {
 }
 
 void nes_core_set_touch_pad(uint16_t mask) {
-    g_touchPad.store(mask, std::memory_order_relaxed);
+    uint16_t prev = g_touchPad.exchange(mask, std::memory_order_relaxed);
+    uint16_t newlyPressed = static_cast<uint16_t>(mask & ~prev);
+    if (newlyPressed) {
+        g_touchLatch.fetch_or(newlyPressed, std::memory_order_relaxed);
+    }
 }
 
 void nes_core_set_hardware_pad(uint16_t mask) {
@@ -776,6 +785,8 @@ void nes_core_step_frame(void) {
     if (!g_activeCore || !g_loaded) return;
     g_frameCounter.fetch_add(1, std::memory_order_relaxed);
     g_activeCore->retro_run();
+    // Latch has now been observed by at least one full emulated frame; clear it.
+    g_touchLatch.store(0, std::memory_order_relaxed);
 }
 
 bool nes_core_copy_frame_rgba(uint8_t *dst_rgba, int *out_width, int *out_height) {
